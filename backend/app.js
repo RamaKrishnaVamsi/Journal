@@ -1,7 +1,11 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+<<<<<<< HEAD
 //const morgan = require('morgan');
+=======
+// const morgan = require('morgan');
+>>>>>>> 362aa43 (Changing the render url)
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
 const mongoose = require('mongoose');
@@ -55,9 +59,15 @@ app.use(
 );
 
 
+<<<<<<< HEAD
 //if (nodeEnv !== 'test') {
   //app.use(morgan('dev'));
 //}
+=======
+// if (nodeEnv !== 'test') {
+//   app.use(morgan('dev'));
+// }
+>>>>>>> 362aa43 (Changing the render url)
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
