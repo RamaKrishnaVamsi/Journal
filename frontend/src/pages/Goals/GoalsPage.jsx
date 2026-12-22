@@ -52,9 +52,12 @@ export default function GoalsPage() {
   const [editingGoal, setEditingGoal] = useState(null);
   const [form, setForm] = useState(emptyForm);
 
-  // Detail modal for Plan, Milestones, Progress Logs & File Uploads
+  // Detail modal for Plan, Milestones, Topics/Sub-Topics, Progress Logs & File Uploads
   const [activeGoal, setActiveGoal] = useState(null);
   const [newMilestone, setNewMilestone] = useState('');
+  const [newTopicTitle, setNewTopicTitle] = useState('');
+  const [newTopicWeight, setNewTopicWeight] = useState('1');
+  const [subTopicDrafts, setSubTopicDrafts] = useState({});
   const [logNote, setLogNote] = useState('');
   const [logValue, setLogValue] = useState('');
   const [uploadLabel, setUploadLabel] = useState('');
@@ -148,6 +151,127 @@ export default function GoalsPage() {
     } catch {
       toast.error('Failed to delete goal.');
     }
+  };
+
+  const computeWeightedProgress = (topics = []) => {
+    const totalTopicWeight = topics.reduce((sum, t) => sum + (Number(t.weight) || 0), 0);
+    if (totalTopicWeight <= 0) return null;
+
+    let weightedSum = 0;
+    for (const topic of topics) {
+      const tWeight = Number(topic.weight) || 0;
+      const subTopics = topic.subTopics || [];
+      const totalSubWeight = subTopics.reduce((sum, s) => sum + (Number(s.weight) || 0), 0);
+      if (totalSubWeight <= 0) continue;
+      const completedSubWeight = subTopics
+        .filter((s) => s.completed)
+        .reduce((sum, s) => sum + (Number(s.weight) || 0), 0);
+      const topicRatio = completedSubWeight / totalSubWeight;
+      weightedSum += topicRatio * tWeight;
+    }
+    return (weightedSum / totalTopicWeight) * 100;
+  };
+
+  const saveTopics = async (updatedTopics) => {
+    if (!activeGoal) return;
+    const pct = computeWeightedProgress(updatedTopics);
+    const payload = { topics: updatedTopics };
+    if (pct !== null) {
+      const nextVal = Math.round((pct / 100) * activeGoal.targetValue * 100) / 100;
+      payload.currentValue = nextVal;
+      payload.status = pct >= 99.99 ? 'Completed' : 'Active';
+    }
+    try {
+      await api.put(`/goals/${activeGoal._id}`, payload);
+      fetchGoals();
+    } catch {
+      toast.error('Failed to update topics.');
+    }
+  };
+
+  const handleAddTopic = async (e) => {
+    e.preventDefault();
+    if (!newTopicTitle.trim() || !activeGoal) return;
+    const weight = Math.max(0, Number(newTopicWeight) || 1);
+    const updated = [
+      ...(activeGoal.topics || []),
+      { title: newTopicTitle.trim(), weight, subTopics: [] },
+    ];
+    setNewTopicTitle('');
+    setNewTopicWeight('1');
+    await saveTopics(updated);
+    toast.success('Topic added.');
+  };
+
+  const handleDeleteTopic = async (topicIdx) => {
+    const updated = (activeGoal.topics || []).filter((_, i) => i !== topicIdx);
+    await saveTopics(updated);
+  };
+
+  const handleUpdateTopicWeight = async (topicIdx, nextWeight) => {
+    const w = Math.max(0, Number(nextWeight) || 0);
+    const updated = (activeGoal.topics || []).map((t, i) =>
+      i === topicIdx ? { ...t, weight: w } : t
+    );
+    await saveTopics(updated);
+  };
+
+  const handleAddSubTopic = async (e, topicIdx) => {
+    e.preventDefault();
+    const draft = subTopicDrafts[topicIdx] || { title: '', weight: '1' };
+    if (!draft.title?.trim() || !activeGoal) return;
+    const weight = Math.max(0, Number(draft.weight) || 1);
+    const updated = (activeGoal.topics || []).map((t, i) =>
+      i === topicIdx
+        ? {
+            ...t,
+            subTopics: [
+              ...(t.subTopics || []),
+              { title: draft.title.trim(), weight, completed: false },
+            ],
+          }
+        : t
+    );
+    setSubTopicDrafts((prev) => ({ ...prev, [topicIdx]: { title: '', weight: '1' } }));
+    await saveTopics(updated);
+  };
+
+  const handleToggleSubTopic = async (topicIdx, subIdx) => {
+    const updated = (activeGoal.topics || []).map((t, i) =>
+      i === topicIdx
+        ? {
+            ...t,
+            subTopics: (t.subTopics || []).map((s, j) =>
+              j === subIdx ? { ...s, completed: !s.completed } : s
+            ),
+          }
+        : t
+    );
+    await saveTopics(updated);
+  };
+
+  const handleUpdateSubTopicWeight = async (topicIdx, subIdx, nextWeight) => {
+    const w = Math.max(0, Number(nextWeight) || 0);
+    const updated = (activeGoal.topics || []).map((t, i) =>
+      i === topicIdx
+        ? {
+            ...t,
+            subTopics: (t.subTopics || []).map((s, j) =>
+              j === subIdx ? { ...s, weight: w } : s
+            ),
+          }
+        : t
+    );
+    await saveTopics(updated);
+  };
+
+  const handleDeleteSubTopic = async (topicIdx, subIdx) => {
+    const updated = (activeGoal.topics || []).map((t, i) =>
+      i === topicIdx
+        ? { ...t, subTopics: (t.subTopics || []).filter((_, j) => j !== subIdx) }
+        : t
+    );
+    await saveTopics(updated);
   };
 
   // Milestones
@@ -567,6 +691,220 @@ export default function GoalsPage() {
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700 dark:text-slate-200">
                   {activeGoal.plan || 'No action plan written yet. Click Edit to add your step-by-step plan.'}
                 </p>
+              </div>
+            </div>
+
+            {/* Topics & Sub-Topics (Weighted Progress) */}
+            <div>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Topics &amp; Sub-Topics (Weighted Ratios)
+                </h4>
+                {(activeGoal.topics || []).length > 0 && (
+                  <span className="font-mono text-xs font-bold text-blue-500">
+                    Weighted: {Math.round(computeWeightedProgress(activeGoal.topics) ?? 0)}%
+                  </span>
+                )}
+              </div>
+
+              <form onSubmit={handleAddTopic} className="mb-3 flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={newTopicTitle}
+                  onChange={(e) => setNewTopicTitle(e.target.value)}
+                  placeholder="New topic (e.g., Technical Analysis)"
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#0B0F17]"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={newTopicWeight}
+                  onChange={(e) => setNewTopicWeight(e.target.value)}
+                  placeholder="Ratio"
+                  title="Topic weight/ratio"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#0B0F17] sm:w-20"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  + Topic
+                </button>
+              </form>
+
+              <div className="space-y-3">
+                {(activeGoal.topics || []).length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    Add topics and sub-topics with ratios to automatically calculate goal progress.
+                  </p>
+                ) : (
+                  (() => {
+                    const totalTopicWeight = activeGoal.topics.reduce(
+                      (sum, t) => sum + (Number(t.weight) || 0),
+                      0
+                    );
+                    return activeGoal.topics.map((topic, tIdx) => {
+                      const subTopics = topic.subTopics || [];
+                      const totalSubW = subTopics.reduce((sum, s) => sum + (Number(s.weight) || 0), 0);
+                      const doneSubW = subTopics
+                        .filter((s) => s.completed)
+                        .reduce((sum, s) => sum + (Number(s.weight) || 0), 0);
+                      const topicPct = totalSubW > 0 ? Math.round((doneSubW / totalSubW) * 100) : 0;
+                      const topicSharePct =
+                        totalTopicWeight > 0
+                          ? Math.round(((Number(topic.weight) || 0) / totalTopicWeight) * 100)
+                          : 0;
+                      const draft = subTopicDrafts[tIdx] || { title: '', weight: '1' };
+
+                      return (
+                        <div
+                          key={topic._id || tIdx}
+                          className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                                {topic.title}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                Share of goal: {topicSharePct}% • Done: {topicPct}%
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <label className="flex items-center gap-1 text-[11px] text-slate-500">
+                                Ratio
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  defaultValue={topic.weight}
+                                  onBlur={(e) => handleUpdateTopicWeight(tIdx, e.target.value)}
+                                  className="w-14 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-xs dark:border-slate-700 dark:bg-[#0B0F17]"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTopic(tIdx)}
+                                className="text-slate-400 hover:text-rose-500"
+                                title="Delete topic"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                            <div
+                              className={`h-full transition-all ${
+                                topicPct >= 100 ? 'bg-emerald-500' : 'bg-blue-500'
+                              }`}
+                              style={{ width: `${topicPct}%` }}
+                            />
+                          </div>
+
+                          {/* Sub-Topics List */}
+                          <div className="mt-3 space-y-1.5">
+                            {subTopics.map((sub, sIdx) => {
+                              const subShare =
+                                totalSubW > 0
+                                  ? Math.round(((Number(sub.weight) || 0) / totalSubW) * 100)
+                                  : 0;
+                              return (
+                                <div
+                                  key={sub._id || sIdx}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs dark:bg-[#0B0F17]"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleSubTopic(tIdx, sIdx)}
+                                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                  >
+                                    {sub.completed ? (
+                                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                                    ) : (
+                                      <Circle className="h-4 w-4 shrink-0 text-slate-400" />
+                                    )}
+                                    <span
+                                      className={`truncate ${
+                                        sub.completed ? 'line-through text-slate-400' : ''
+                                      }`}
+                                    >
+                                      {sub.title}
+                                    </span>
+                                  </button>
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    <span className="font-mono text-[10px] text-slate-500">
+                                      {subShare}%
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      defaultValue={sub.weight}
+                                      onBlur={(e) =>
+                                        handleUpdateSubTopicWeight(tIdx, sIdx, e.target.value)
+                                      }
+                                      title="Sub-topic ratio/weight"
+                                      className="w-12 rounded border border-slate-300 bg-white px-1 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-[#111827]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteSubTopic(tIdx, sIdx)}
+                                      className="text-slate-400 hover:text-rose-500"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Add Sub-Topic Form */}
+                          <form
+                            onSubmit={(e) => handleAddSubTopic(e, tIdx)}
+                            className="mt-2.5 flex flex-col gap-2 sm:flex-row"
+                          >
+                            <input
+                              type="text"
+                              value={draft.title}
+                              onChange={(e) =>
+                                setSubTopicDrafts((prev) => ({
+                                  ...prev,
+                                  [tIdx]: { ...draft, title: e.target.value },
+                                }))
+                              }
+                              placeholder="Add sub-topic..."
+                              className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-[#0B0F17]"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={draft.weight}
+                              onChange={(e) =>
+                                setSubTopicDrafts((prev) => ({
+                                  ...prev,
+                                  [tIdx]: { ...draft, weight: e.target.value },
+                                }))
+                              }
+                              placeholder="Ratio"
+                              title="Sub-topic ratio/weight"
+                              className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-[#0B0F17] sm:w-16"
+                            />
+                            <button
+                              type="submit"
+                              className="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600"
+                            >
+                              Add
+                            </button>
+                          </form>
+                        </div>
+                      );
+                    });
+                  })()
+                )}
               </div>
             </div>
 

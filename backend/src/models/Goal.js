@@ -1,5 +1,23 @@
 const mongoose = require('mongoose');
 
+const subTopicSchema = new mongoose.Schema(
+  {
+    title: { type: String, required: true, trim: true, maxlength: 200 },
+    completed: { type: Boolean, default: false },
+    weight: { type: Number, default: 1, min: 0 },
+  },
+  { _id: true }
+);
+
+const topicSchema = new mongoose.Schema(
+  {
+    title: { type: String, required: true, trim: true, maxlength: 200 },
+    weight: { type: Number, default: 1, min: 0 },
+    subTopics: [subTopicSchema],
+  },
+  { _id: true }
+);
+
 const milestoneSchema = new mongoose.Schema(
   {
     title: { type: String, required: true, trim: true, maxlength: 200 },
@@ -80,6 +98,7 @@ const goalSchema = new mongoose.Schema(
       default: 'Active',
     },
     milestones: [milestoneSchema],
+    topics: [topicSchema],
     progressLogs: [progressLogSchema],
   },
   { timestamps: true }
